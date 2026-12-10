@@ -73,8 +73,10 @@ Use sensible defaults when I say "default" or skip one, and tell me which defaul
 7. Targets (default: p95 < 2000 ms, error rate < 1%)
 8. Peak load for the full run (default: 20 VUs per endpoint, about 10 minutes)
 9. Anything that must never be touched (endpoints, records, accounts)
+10. Hard cap on total VUs across all endpoints (default: 2x the planned peak). The tests must refuse to run above it.
 
-Then summarise the plan in a short table and wait for my "go".
+Then summarise the plan in a short table, including the target URL, environment type and VU cap,
+and wait for my "go".
 
 # Step 1: Create the project files
 - `.env.example`: every setting, with placeholder values and comments
@@ -106,7 +108,12 @@ Then summarise the plan in a short table and wait for my "go".
   - `ramp`: small ramp-up over a few minutes (when does it slow down?)
   - `full`: staged ramp to the configured peak, hold, ramp down (stress)
   - `soak` (optional): moderate load for a long time (memory leaks, slow degradation)
-- At the start, log the mode, total max VUs and duration, so the real load is visible.
+- At the start, log the mode, target URL, total max VUs and duration, so the real load is visible.
+- Safeguards, checked in the init code so the test refuses to start (no requests are sent):
+  - The base URL must start with `https://` (or `http://` for local) and its host must be in
+    `ALLOWED_TARGETS` (comma-separated, from `.env`). Production is never in the default list.
+  - Total peak VUs across all scenarios must not exceed `MAX_VUS` (hard cap, from `.env`).
+    Raising it is a deliberate change in `.env`, never automatic.
 - For failed requests, log status and the first 300 characters of the body, limited to the
   first few failures per endpoint.
 
@@ -120,6 +127,8 @@ Then summarise the plan in a short table and wait for my "go".
 ## Runner: `run-test.sh`
 - Usage: `./run-test.sh smoke | baseline | ramp | full | soak | clean`
 - Loads `.env` and validates required values (clear message if one is missing).
+- Before every run, prints the target URL, mode and VU cap. For `ramp`, `full` and `soak`, asks me
+  to type `yes` before starting (`CONFIRM=yes` skips the question, for CI).
 - Raises the open-file limit when possible (`ulimit -n 65535`), and continues with a warning if not allowed.
 - Runs k6 with `--summary-export results/<date>_<time>-<mode>.json`.
 - Runs cleanup if needed, then exits with k6's exit code (so CI can fail the build on threshold breaches).
@@ -139,7 +148,8 @@ Check the values without printing secrets (e.g. "password is set: yes, 12 charac
    snippet and explain the likely cause.
 4. Baseline.
 5. Ramp.
-6. Ask me before the full run (it puts real load on the system). Then run it.
+6. Before the full run, restate the target URL, environment type, peak VUs and VU cap, and ask me
+   to confirm (it puts real load on the system). Then run it.
 7. After each run with data changes, confirm cleanup restored the original state.
 
 # Step 4: Report
@@ -156,6 +166,8 @@ Then, in plain language:
 
 # Rules
 - Never test production unless I explicitly confirm it in writing in this chat.
+- Never run above the VU cap, and never point a ramp, full or soak run at a host that is not in
+  `ALLOWED_TARGETS`.
 - Never print, log or commit secrets. Set `chmod 600 .env`.
 - Don't modify or delete anything outside this project folder.
 - Increase load gradually. If error rates climb sharply or the system becomes unresponsive,
@@ -173,6 +185,8 @@ Then, in plain language:
 - **Load balancers:** if logins fail at random under the auth reliability check, sessions are
   probably not shared between servers (or a rate limit applies). That's a real finding.
 - **CI:** `./run-test.sh smoke` makes a good quick check after each deployment; run `full` before releases.
+- **Safeguards:** the allowed-target list and the VU cap exist so a big run can never hit production
+  by mistake, even when the base URL is set in several places (`.env`, the shell, CI variables).
 
 ## License
 
